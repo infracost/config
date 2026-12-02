@@ -70,3 +70,11 @@ func TestPathType_UnknownWithoutIdentifier(t *testing.T) {
 	assert.Equal(t, projecttype.Unknown, PathType(context.Background(), nil, t.TempDir(), t.TempDir(), false, nil))
 	assert.Equal(t, projecttype.Unknown, DirectoryType(context.Background(), nil, t.TempDir(), t.TempDir(), false, nil))
 }
+
+func TestDirectoryTypeFromResult_MixedFilesUsePrimaryType(t *testing.T) {
+	result := &plugin.IdentificationResult{
+		FileTypes:   map[string]projecttype.Type{"main.bicep": "bicep", "other.json": "arm"},
+		PrimaryType: "bicep",
+	}
+	assert.Equal(t, projecttype.Type("bicep"), directoryTypeFromResult(result))
+}

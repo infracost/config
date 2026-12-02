@@ -271,3 +271,25 @@ func TestIdentifyDirectory_SamePriorityIgnoresRegistrationOrder(t *testing.T) {
 	assert.Equal(t, first, second)
 	assert.Equal(t, map[string]projecttype.Type{"x.json": "a", "y.json": "b"}, first.FileTypes)
 }
+
+func TestIdentifyDirectory_SingleFileModeIgnoresDirectoryDeps(t *testing.T) {
+	plugins := []*Plugin{
+		fakePlugin("terraform", 1, &pb.IdentifyProjectsResponse{Directory: true, DependencyPaths: []string{"azuredeploy.json"}}),
+		fakePlugin("arm", 0, &pb.IdentifyProjectsResponse{Files: []string{"azuredeploy.json"}}),
+	}
+	sortByPriority(plugins)
+	identifier := &Identifier{plugins: plugins}
+	result := identifier.IdentifyDirectory(context.Background(), "/repo/infra", "/repo", true, nil)
+	require.NotNil(t, result)
+	assert.Equal(t, map[string]projecttype.Type{"azuredeploy.json": "arm"}, result.FileTypes)
+	assert.Empty(t, result.DependencyPaths)
+}
+
+func TestIdentifyDirectory_PrimaryTypeIsHighestPriority(t *testing.T) {
+	result := identify(
+		fakePlugin("arm", 0, &pb.IdentifyProjectsResponse{Files: []string{"other.json"}}),
+		fakePlugin("bicep", 1, &pb.IdentifyProjectsResponse{Files: []string{"main.bicep"}}),
+	)
+	require.NotNil(t, result)
+	assert.Equal(t, projecttype.Type("bicep"), result.PrimaryType)
+}

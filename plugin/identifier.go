@@ -44,8 +44,10 @@ func sortByPriority(plugins []*Plugin) {
 }
 
 type IdentificationResult struct {
-	DirectoryType   projecttype.Type
-	FileTypes       map[string]projecttype.Type
+	DirectoryType projecttype.Type
+	FileTypes     map[string]projecttype.Type
+	// PrimaryType is the type of the highest-priority plugin that claimed a file.
+	PrimaryType     projecttype.Type
 	DependencyPaths []string
 	// RawOptions is the seed parse-options blob the plugin returned for a directory project
 	// (always JSON, opaque here). It is handed back to the same plugin's IdentifyEnvironments
@@ -165,7 +167,8 @@ func (i *Identifier) IdentifyDirectory(ctx context.Context, dir, repoRoot string
 	}
 	// claimed holds the files a higher-priority plugin already took, as a project or a dependency.
 	claimed := map[string]bool{}
-	var fileTypes map[string]projecttype.Type
+	fileTypes := map[string]projecttype.Type{}
+	var primary projecttype.Type
 	var deps []string
 	for _, plugin := range i.plugins {
 		pluginType := plugin.ProjectType()
@@ -187,11 +190,14 @@ func (i *Identifier) IdentifyDirectory(ctx context.Context, dir, repoRoot string
 			if !ok || claimed[file] {
 				continue
 			}
-			if fileTypes == nil {
-				fileTypes = map[string]projecttype.Type{}
+			if primary == projecttype.Unknown {
+				primary = pluginType
 			}
 			fileTypes[file] = pluginType
 			claimed[file] = true
+		}
+		if result.Directory {
+			continue
 		}
 		for _, dep := range result.DependencyPaths {
 			dep, ok := relativeTo(dir, dep)
@@ -207,6 +213,7 @@ func (i *Identifier) IdentifyDirectory(ctx context.Context, dir, repoRoot string
 	}
 	return &IdentificationResult{
 		FileTypes:       fileTypes,
+		PrimaryType:     primary,
 		DependencyPaths: deps,
 	}
 }
