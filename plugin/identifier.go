@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -27,11 +28,19 @@ func CreateIdentifier(ctx context.Context, pluginDir string) (*Identifier, error
 	if err != nil {
 		return nil, err
 	}
-	// order plugins by identification priority
-	slices.SortFunc(plugins, func(a, b *Plugin) int {
-		return int(b.parserConfig.IdentificationPriority) - int(a.parserConfig.IdentificationPriority)
-	})
+	sortByPriority(plugins)
 	return &Identifier{dir: manager.dir, plugins: plugins}, nil
+}
+
+// sortByPriority orders plugins by identification priority, highest first. Ties are broken by
+// project type, so the order doesn't depend on the order the plugins were found in.
+func sortByPriority(plugins []*Plugin) {
+	slices.SortStableFunc(plugins, func(a, b *Plugin) int {
+		if c := cmp.Compare(b.parserConfig.GetIdentificationPriority(), a.parserConfig.GetIdentificationPriority()); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ProjectType(), b.ProjectType())
+	})
 }
 
 type IdentificationResult struct {
@@ -154,7 +163,10 @@ func (i *Identifier) IdentifyDirectory(ctx context.Context, dir, repoRoot string
 		// skips symlinks that leave the repository: plugins aren't asked about it.
 		return nil
 	}
-	var output *IdentificationResult
+	// claimed holds the files a higher-priority plugin already took, as a project or a dependency.
+	claimed := map[string]bool{}
+	var fileTypes map[string]projecttype.Type
+	var deps []string
 	for _, plugin := range i.plugins {
 		pluginType := plugin.ProjectType()
 		result, err := plugin.IdentifyProjects(ctx, dir, repoRoot, envNames)
@@ -169,25 +181,46 @@ func (i *Identifier) IdentifyDirectory(ctx context.Context, dir, repoRoot string
 				RawOptions:      result.RawOptions,
 			}
 		}
-		if len(result.Files) > 0 && (output == nil || output.DirectoryType == projecttype.Unknown) {
-			m := make(map[string]projecttype.Type, len(result.Files))
-			for _, file := range result.Files {
-				if filepath.IsAbs(file) {
-					file, err = filepath.Rel(dir, file)
-					if err != nil {
-						continue
-					}
-				}
-				m[file] = pluginType
+		// Files first, so a plugin's own dependencies never take its own files.
+		for _, file := range result.Files {
+			file, ok := relativeTo(dir, file)
+			if !ok || claimed[file] {
+				continue
 			}
-			output = &IdentificationResult{
-				DirectoryType:   "",
-				FileTypes:       m,
-				DependencyPaths: result.DependencyPaths,
+			if fileTypes == nil {
+				fileTypes = map[string]projecttype.Type{}
 			}
+			fileTypes[file] = pluginType
+			claimed[file] = true
+		}
+		for _, dep := range result.DependencyPaths {
+			dep, ok := relativeTo(dir, dep)
+			if !ok || slices.Contains(deps, dep) {
+				continue
+			}
+			claimed[dep] = true
+			deps = append(deps, dep)
 		}
 	}
-	return output
+	if len(fileTypes) == 0 {
+		return nil
+	}
+	return &IdentificationResult{
+		FileTypes:       fileTypes,
+		DependencyPaths: deps,
+	}
+}
+
+// relativeTo returns path relative to dir and cleaned, so paths from different plugins compare equal.
+func relativeTo(dir, path string) (string, bool) {
+	if filepath.IsAbs(path) {
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return "", false
+		}
+		path = rel
+	}
+	return filepath.Clean(path), true
 }
 
 // IdentifyEnvironments asks the plugin that owns projectType for the environments of the given
