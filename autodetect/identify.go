@@ -128,8 +128,8 @@ func PathType(ctx context.Context, identifier *plugin.Identifier, path, repoRoot
 }
 
 // DirectoryType returns the single project type the plugins detect for a directory. It returns
-// projecttype.Unknown ("") when nothing can be identified (including when the directory holds a
-// mix of conflicting file types) or identifier is nil.
+// projecttype.Unknown ("") when nothing can be identified or identifier is nil. A directory with
+// several file types gets the type of the highest-priority plugin.
 func DirectoryType(ctx context.Context, identifier *plugin.Identifier, dir, repoRoot string, singleFileMode bool, envNames []string) projecttype.Type {
 	if identifier == nil {
 		return projecttype.Unknown
@@ -151,7 +151,7 @@ func fileType(ctx context.Context, identifier *plugin.Identifier, path, repoRoot
 }
 
 // directoryTypeFromResult collapses an IdentificationResult into a single project type. A directory
-// type wins outright; otherwise the per-file types are used, but only when they all agree.
+// type wins outright; otherwise the highest-priority file type is used.
 func directoryTypeFromResult(result *plugin.IdentificationResult) projecttype.Type {
 	if result == nil {
 		return projecttype.Unknown
@@ -159,16 +159,5 @@ func directoryTypeFromResult(result *plugin.IdentificationResult) projecttype.Ty
 	if result.DirectoryType != projecttype.Unknown {
 		return result.DirectoryType
 	}
-
-	var found projecttype.Type
-	for _, t := range result.FileTypes {
-		if t == projecttype.Unknown {
-			continue
-		}
-		if found != projecttype.Unknown && found != t {
-			return projecttype.Unknown
-		}
-		found = t
-	}
-	return found
+	return result.PrimaryType
 }
