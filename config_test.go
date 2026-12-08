@@ -871,6 +871,63 @@ projects:
 	require.Equal(t, "existing-terraform", cfg.Projects[0].Name)
 }
 
+// TestLoadConfigFile_SkipCDK checks that WithLoadSkipCDK leaves the cdk section as written: a cdk
+// entry without a cdk_config_path would otherwise walk the repo for CDK apps and merge them in.
+func TestLoadConfigFile_SkipCDK(t *testing.T) {
+	tmp := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tmp, "cdk-app"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "cdk-app", "cdk.json"), []byte(`{"app":"ts-node"}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "package.json"), []byte("{}"), 0o600))
+	configPath := filepath.Join(tmp, "infracost.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte(skipCDKConfig), 0o600))
+
+	cfg, err := LoadConfigFile(t.Context(), configPath, tmp, WithLoadPluginDir(TestPluginDir))
+	require.NoError(t, err)
+	require.Len(t, cfg.CDK.Projects, 1)
+	require.Equal(t, "cdk-app/cdk.json", cfg.CDK.Projects[0].CdkConfigPath, "without the option, the app is detected")
+
+	cfg, err = LoadConfigFile(t.Context(), configPath, tmp, WithLoadPluginDir(TestPluginDir), WithLoadSkipCDK(true))
+	require.NoError(t, err)
+	require.Len(t, cfg.CDK.Projects, 1)
+	require.Empty(t, cfg.CDK.Projects[0].CdkConfigPath, "the entry is left as written")
+	require.Len(t, cfg.Projects, 1)
+	require.Equal(t, "existing-terraform", cfg.Projects[0].Name)
+}
+
+// TestLoadConfigFile_SkipCDKUnreadableDir checks that with WithLoadSkipCDK, a directory the CDK
+// walk can't read doesn't fail the load.
+func TestLoadConfigFile_SkipCDKUnreadableDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read any directory")
+	}
+	tmp := t.TempDir()
+	locked := filepath.Join(tmp, "locked")
+	require.NoError(t, os.MkdirAll(locked, 0o700))
+	require.NoError(t, os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	configPath := filepath.Join(tmp, "infracost.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte(skipCDKConfig), 0o600))
+
+	_, err := LoadConfigFile(t.Context(), configPath, tmp, WithLoadPluginDir(TestPluginDir))
+	require.ErrorIs(t, err, ErrInvalidConfigYAML, "without the option, the walk fails the load")
+
+	_, err = LoadConfigFile(t.Context(), configPath, tmp, WithLoadPluginDir(TestPluginDir), WithLoadSkipCDK(true))
+	require.NoError(t, err)
+}
+
+const skipCDKConfig = `version: 0.3
+
+cdk:
+  apps:
+    - context:
+        env: prod
+
+projects:
+  - path: terraform/
+    name: existing-terraform
+    type: terraform
+`
+
 func TestLoadConfigFile_TypelessProjectWithEmptySuppliedIdentifierErrors(t *testing.T) {
 	tmp := t.TempDir()
 	configPath := filepath.Join(tmp, "infracost.yml")
