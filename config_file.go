@@ -171,6 +171,7 @@ type LoadOption func(*loadOptions)
 type loadOptions struct {
 	identifier *plugin.Identifier
 	pluginDir  string
+	skipCDK    bool
 }
 
 // WithLoadIdentifier supplies an existing plugin identifier for type backfill. The caller retains
@@ -186,6 +187,13 @@ func WithLoadIdentifier(identifier *plugin.Identifier) LoadOption {
 // WithLoadIdentifier is also supplied. Without either, the default plugin directory is used.
 func WithLoadPluginDir(dir string) LoadOption {
 	return func(o *loadOptions) { o.pluginDir = dir }
+}
+
+// WithLoadSkipCDK makes LoadConfigFile leave the config's cdk section as written, as WithSkipCDK
+// does for GenerateConfigFile: it doesn't detect CDK apps or read their cdk.json files, so a broken
+// CDK app can't fail the load. Use it when the caller won't run the CDK projects.
+func WithLoadSkipCDK(skip bool) LoadOption {
+	return func(o *loadOptions) { o.skipCDK = skip }
 }
 
 // Deprecated: LoadConfigFile always uses the default plugin directory when WithLoadPluginDir is not set.
@@ -239,7 +247,7 @@ func LoadConfigFile(
 		cfg.foldRepoPluginDefaults()
 	}
 
-	if len(cfg.CDK.Projects) > 0 || len(cfg.CDK.Defaults.Context) > 0 || len(cfg.CDK.Defaults.Env) > 0 {
+	if !loadOpts.skipCDK && (len(cfg.CDK.Projects) > 0 || len(cfg.CDK.Defaults.Context) > 0 || len(cfg.CDK.Defaults.Env) > 0) {
 		if err := finalizeCDKConfig(repoPath, cfg, false, false); err != nil {
 			return nil, fmt.Errorf("%w: %s", ErrInvalidConfigYAML, err)
 		}
